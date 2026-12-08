@@ -1,0 +1,16 @@
+#include "stm32f10x.h"
+#include "beep.h"
+#include "delay.h"
+
+int main(void)
+{
+    delay_init();
+    BEEP_Init();
+    while(1)
+    {
+        BEEP_ON();
+        delay_ms(500);
+        BEEP_OFF();
+        delay_ms(500);
+    }
+}
