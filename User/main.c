@@ -1,76 +1,98 @@
 /**
  * @file    main.c
- * @brief   野火指南者 STM32F103ZE —— RGB 三色灯循环 + 蜂鸣器开机响一声
+ * @brief   野火指南者 STM32F103ZE —— 主程序（工程化空壳）
  *
- * 硬件：
- *   LED_R -> PB5，LED_G -> PB0，LED_B -> PB1（共阳极，低电平点亮，见 led.h）
- *   BEEP  -> PA8，高电平响、低电平静音（见 beep.h）
+ * 硬件：K1=PA0，K2=PC13，BEEP=PA8，RGB LED=PB5(红)/PB0(绿)/PB1(蓝)
+ *       串口 USART1：TX=PA9，RX=PA10（板载 CH340G，接电脑 USB）
  *
- * 现象：上电蜂鸣器"嘀"一声，随后 红→绿→蓝→黄→青→品红→白 循环点亮，
- *       蜂鸣器不再响。混合色由三原色同时点亮得到（见 led.h）。
+ * main.c 只负责：包含头文件 + 调用各模块初始化 + 主循环调度。
+ * 具体业务全部下沉到各模块，职责划分如下：
+ *   key.c            —— 按键(EXTI 中断)：K1 七色循环开关、K2 蜂鸣器开关、换色任务
+ *   usart.c          —— 串口回显：电脑发一字符回一字符 + 上电提示（中断方式）
+ *   beep.c / led.c   —— 蜂鸣器、RGB 三色灯底层驱动
+ *   stm32f10x_it.c   —— 所有中断入口，统一转调各模块 Handler
+ *
+ * 复位后上电默认：灯灭、蜂鸣器不响。
  */
 
 #include "stm32f10x.h"
-#include "beep.h"
-#include "delay.h"
+#include "key.h"
 #include "led.h"
+#include "beep.h"
+#include "usart.h"
 
-/* ===== 参数（单位：毫秒，可自行修改）===== */
-#define BEEP_ONCE_MS     100     /* 开机那一声"嘀"的时长 */
-#define LED_COLOR_MS     500     /* 每种颜色点亮的时长 */
+/* 0 = 正常运行；1 = 蜂鸣器硬件测试（只在排查硬件时才改成 1） */
+#define BEEP_HW_TEST   0
 
-/*
- * 如果你的板载蜂鸣器是「无源」的（给直流只"嗒"一声、不持续响），
- * 把下面这行的 0 改成 1，改用约 2kHz 方波驱动即可响。
- * 有源蜂鸣器保持 0 即可（声音更干净）。
- */
-#define BEEP_USE_SQUARE_WAVE   0
+/* 1 = 开启上电自检（七色依次点亮 + 蜂鸣器短响）——排查时临时设为 1 */
+#define SELF_TEST      0
 
+#if (SELF_TEST || BEEP_HW_TEST)
 /**
- * @brief  蜂鸣器响一声（本次程序只在开机时调用一次）
- * @param  on_ms 响的持续时间（毫秒）
+ * @brief  纯软件延时（空循环），不占用 SysTick / TIMx
+ *         仅自检 / 硬件测试时用，正常运行时不编译它。
  */
-static void Beep_Tone(uint16_t on_ms)
+static void Delay_Soft(uint32_t cnt)
 {
-#if BEEP_USE_SQUARE_WAVE
-    /* 方波模式：每 250us 翻转一次，约 2kHz，兼容无源蜂鸣器 */
-    uint16_t i;
-    for (i = 0; i < on_ms * 2; i++) {
-        BEEP_ON();
-        delay_us(250);
-        BEEP_OFF();
-        delay_us(250);
+    volatile uint32_t i;
+    for (i = 0; i < cnt; i++) {
+        /* 空循环 */
     }
-#else
-    BEEP_ON();              /* PA8 = 1，蜂鸣器响（高电平有效） */
-    delay_ms(on_ms);
-    BEEP_OFF();             /* PA8 = 0，蜂鸣器静音 */
-#endif
 }
+#endif
+
+#if SELF_TEST
+/**
+ * @brief  上电自检：七色依次点亮 + 蜂鸣器短响
+ */
+static void SelfTest(void)
+{
+    Delay_Soft(200000UL);
+
+    LED_RED();     Delay_Soft(200000UL);
+    LED_GREEN();   Delay_Soft(200000UL);
+    LED_BLUE();    Delay_Soft(200000UL);
+    LED_YELLOW();  Delay_Soft(200000UL);
+    LED_CYAN();    Delay_Soft(200000UL);
+    LED_MAGENTA(); Delay_Soft(200000UL);
+    LED_WHITE();   Delay_Soft(200000UL);
+
+    LED_OFF();
+    BEEP_ON();
+    Delay_Soft(1000000UL);
+    BEEP_OFF();
+    Delay_Soft(200000UL);
+}
+#endif
 
 int main(void)
 {
-    delay_init();           /* 延时初始化（SysTick），后面 delay_ms 才能用 */
-    BEEP_Init();            /* 蜂鸣器 PA8 初始化，上电默认静音 */
-    LED_Init();             /* RGB 灯 PB5/PB0/PB1 初始化，上电默认全灭 */
+    KEY_Init();              /* 按键 GPIO + EXTI + NVIC + 蜂鸣器 + LED 初始化 */
+    USART1_Init();           /* 串口 115200-8-N-1 + 接收中断（回显） */
 
-    Beep_Tone(BEEP_ONCE_MS);/* 开机"嘀"一声，之后不再调用 -> 只响一次 */
+    /* 上电提示：按 RESET 后打印一行，确认串口通路正常。
+       提示自带 \r\n 会单独成行，不会和回显内容拼在一起。 */
+    USART1_SendString("\r\nUSART1 Ready\r\n");
 
+#if SELF_TEST
+    SelfTest();
+#endif
+
+#if BEEP_HW_TEST
+    /* 蜂鸣器极性对照测试：红灯亮 = PA8 恒高，绿灯亮 = PA8 恒低 */
     while (1) {
-        /* 三原色 */
-        LED_RED();          delay_ms(LED_COLOR_MS);   /* 红 */
-        LED_GREEN();        delay_ms(LED_COLOR_MS);   /* 绿 */
-        LED_BLUE();         delay_ms(LED_COLOR_MS);   /* 蓝 */
+        LED_RED();
+        BEEP_ON();
+        Delay_Soft(10000000UL);
 
-        /* 混合色（两个或三个 LED 同时亮） */
-        LED_YELLOW();       delay_ms(LED_COLOR_MS);   /* 黄 = 红+绿 */
-        LED_CYAN();         delay_ms(LED_COLOR_MS);   /* 青 = 绿+蓝 */
-        LED_MAGENTA();      delay_ms(LED_COLOR_MS);   /* 品红 = 红+蓝 */
-        LED_WHITE();        delay_ms(LED_COLOR_MS);   /* 白 = 红+绿+蓝 */
+        LED_GREEN();
+        BEEP_OFF();
+        Delay_Soft(10000000UL);
     }
-
-    /* 想让蜂鸣器在每次换色时也响一声？把下面一行放进 while 循环即可：
-     *   Beep_Tone(50);
-     * 颜色宏都在 led.h 里：LED_COLOR(r,g,b) 传 1=亮 0=灭，可自由组合。
-     */
+#else
+    while (1) {
+        KEY_ColorCycleTask();   /* 七色自动循环打开时，按时切换颜色 */
+        /* 按键与串口回显都在中断里完成，主循环只管换色节拍 */
+    }
+#endif
 }

@@ -45,6 +45,8 @@ void DebugMon_Handler(void);
 void PendSV_Handler(void);
 void SysTick_Handler(void);
 
+/* EXTI 按键中断服务函数在 key.c 中实现，此处不再声明 */
+
 #ifdef __cplusplus
 }
 #endif

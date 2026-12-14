@@ -25,6 +25,8 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32f10x_it.h"
+#include "key.h"
+#include "usart.h"
 
 extern void TimingDelay_Decrement(void);
 
@@ -148,6 +150,31 @@ void SysTick_Handler(void)
 /*  available peripheral interrupt handler's name please refer to the startup */
 /*  file (startup_stm32f10x_xx.s).                                            */
 /******************************************************************************/
+
+/**
+  * @brief  EXTI0 中断入口（PA0 / K1）：转调 key.c 的业务处理函数
+  *         只做转发，具体逻辑在 KEY1_EXTI_Handler() 里。
+  */
+void EXTI0_IRQHandler(void)
+{
+    KEY1_EXTI_Handler();
+}
+
+/**
+  * @brief  EXTI10~15 共用中断入口（PC13 / K2）：转调 key.c 的业务处理函数
+  */
+void EXTI15_10_IRQHandler(void)
+{
+    KEY2_EXTI_Handler();
+}
+
+/**
+  * @brief  USART1 接收中断入口：转调 usart.c 的回显处理函数
+  */
+void USART1_IRQHandler(void)
+{
+    USART1_Handler();
+}
 
 /**
   * @brief  This function handles PPP interrupt request.
