@@ -138,9 +138,13 @@ void PendSV_Handler(void)
   * @param  None
   * @retval None
   */
+/**
+  * @brief  SysTick 1ms 中断：转调 key.c 的换色节拍任务
+  *         每 1ms 进来一次，累计满 500ms 由 KEY_SysTickTask 切换颜色
+  */
 void SysTick_Handler(void)
 {
-
+    KEY_SysTickTask();
 }
 
 

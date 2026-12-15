@@ -72,6 +72,12 @@ int main(void)
 
     /* 上电提示：按 RESET 后打印一行，确认串口通路正常。
        提示自带 \r\n 会单独成行，不会和回显内容拼在一起。 */
+    /* 复位瞬间电脑端串口(CH340)可能还没就绪，先短暂延时再发，
+       否则这几个字节会在串口助手枚举/打开期间丢失，表现为"按 RESET 没反应"。 */
+    {
+        volatile uint32_t i;
+        for (i = 0; i < 2000000UL; i++) { }   /* 约 0.2 秒，等串口端稳定 */
+    }
     USART1_SendString("\r\nUSART1 Ready\r\n");
 
 #if SELF_TEST
@@ -90,9 +96,9 @@ int main(void)
         Delay_Soft(10000000UL);
     }
 #else
+    /* 换色由 SysTick 精准 500ms 驱动；按键、串口命令都在中断里完成。
+       主循环无需再跑软件延时换色，这里空转即可。 */
     while (1) {
-        KEY_ColorCycleTask();   /* 七色自动循环打开时，按时切换颜色 */
-        /* 按键与串口回显都在中断里完成，主循环只管换色节拍 */
     }
 #endif
 }

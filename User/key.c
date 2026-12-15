@@ -4,12 +4,13 @@
  *
  *   K1 -> EXTI_Line0  -> EXTI0_IRQn      按一下启动七色自动循环，再按停止
  *   K2 -> EXTI_Line13 -> EXTI15_10_IRQn  按一下蜂鸣器响、再按一下不响
+ *   SysTick -> 1ms 精准时基，每 500ms 自动换一种颜色
+ *   串口命令 1/2/3/4 -> 灯亮 / 灯灭 / 蜂鸣器响 / 蜂鸣器灭
  *
  * 工程化说明：
- *   - 本文件只放「业务逻辑」：GPIO/EXTI/NVIC 初始化 + 两个中断处理函数
- *     KEY1_EXTI_Handler / KEY2_EXTI_Handler + 主循环换色任务。
- *   - 中断「入口」函数（EXTI0_IRQHandler / EXTI15_10_IRQHandler）统一放在
- *     stm32f10x_it.c，里面只转调本文件的 Handler，职责清晰、便于查找。
+ *   - 本文件放「业务逻辑」：GPIO/EXTI/NVIC/SysTick 初始化 + 两个按键中断处理
+ *     + SysTick 换色任务 KEY_SysTickTask + 串口命令 KEY_ExecuteCmd。
+ *   - 中断「入口」函数统一放 stm32f10x_it.c，只转调本文件的 Handler。
  *   - EXTI 用寄存器直接配置，不依赖 stm32f10x_exti.c。
  */
 
@@ -20,9 +21,10 @@
 #define KEY_EXTI_LINE_MASK   ((uint32_t)(KEY1_EXTI_LINE | KEY2_EXTI_LINE))
 
 /* 中断与主循环共享的状态，必须加 volatile */
-static volatile uint8_t s_color_idx  = 0;   /* 0~6：当前颜色序号 */
-static volatile uint8_t s_auto_cycle = 0;   /* 0 = 自动循环关，1 = 开 */
-static volatile uint8_t s_beep_on    = 0;   /* 0 = 静音，1 = 响 */
+static volatile uint8_t  s_color_idx  = 0;   /* 0~6：当前颜色序号 */
+static volatile uint8_t  s_auto_cycle = 0;   /* 0 = 自动循环关，1 = 开 */
+static volatile uint8_t  s_beep_on    = 0;   /* 0 = 静音，1 = 响 */
+static volatile uint16_t s_ms_count   = 0;   /* SysTick 毫秒计数，满 500 换色 */
 
 /**
  * @brief  纯软件延时（空循环），用于中断消抖和自动循环换色
@@ -105,6 +107,11 @@ void KEY_Init(void)
     LED_Init();
     BEEP_OFF();
     LED_OFF();
+
+    /* ---- 7. SysTick：1ms 精准节拍（换色和以后延时都用它） ----
+     *    SysTick_Config 内部按 HCLK(SystemCoreClock) 计数，
+     *    72000 个时钟 = 1ms，中断里 s_ms_count++，满 500 换一次色。 */
+    SysTick_Config(SYSTICK_1MS_TICKS);
 }
 
 /**
@@ -119,8 +126,10 @@ void KEY1_EXTI_Handler(void)
             s_auto_cycle = (uint8_t)!s_auto_cycle;   /* 按一下翻转开关 */
             if (s_auto_cycle) {
                 s_color_idx = 0;                    /* 从头开始：红灯 */
-                LED_ShowColor(s_color_idx);         /* 立刻亮，不必等主循环 */
+                s_ms_count  = 0;                    /* 重新计时 500ms */
+                LED_ShowColor(s_color_idx);         /* 立刻亮红灯 */
             } else {
+                s_ms_count  = 0;
                 LED_OFF();                          /* 停止时灭灯 */
             }
         }
@@ -151,26 +160,65 @@ void KEY2_EXTI_Handler(void)
 }
 
 /**
- * @brief  主循环调用：自动循环打开时，每隔一段时间切换到下一种颜色
+ * @brief  SysTick 每 1ms 调用一次：累计满 500ms 且循环打开时切换颜色
+ * @note   由 stm32f10x_it.c 的 SysTick_Handler 转调。
+ *         精准由硬件 SysTick 保证，不再用主循环软件空循环延时。
  */
-void KEY_ColorCycleTask(void)
+void KEY_SysTickTask(void)
 {
     if (!s_auto_cycle) {
-        return;
+        return;                            /* 循环关闭：不计时，避免恢复时立刻跳色 */
     }
 
-    /* 注意：这里不能关中断延时，否则 K1/K2 就按不动了。
-       但要防止"延时期间用户按了 K1 关灯，返回后这里又把灯点亮"，
-       所以延时结束后必须关中断再确认一次状态。 */
-    Key_SoftDelay(COLOR_CYCLE_DELAY);
-
-    __disable_irq();                       /* 临界区：检查状态 + 换色，不允许被 K1 打断 */
-    if (s_auto_cycle) {                    /* 若期间 K1 已关闭循环，就什么都不做 */
-        s_color_idx = (uint8_t)((s_color_idx + 1) % 7);
-        LED_ShowColor(s_color_idx);
+    if (++s_ms_count >= COLOR_CHANGE_MS) {
+        s_ms_count = 0;
+        __disable_irq();                   /* 临界区：换色过程不被 K1/串口命令打断 */
+        if (s_auto_cycle) {                /* 二次确认：期间若被命令关掉则跳过 */
+            s_color_idx = (uint8_t)((s_color_idx + 1) % 7);
+            LED_ShowColor(s_color_idx);
+        }
+        __enable_irq();
     }
-    __enable_irq();
 }
 
-/* 中断入口 EXTI0_IRQHandler / EXTI15_10_IRQHandler 已统一放到 stm32f10x_it.c，
-   那里只做一件事：调用上面的 KEY1_EXTI_Handler / KEY2_EXTI_Handler。 */
+/**
+ * @brief  执行串口命令：'1'灯亮启动循环 / '2'灯灭停止 / '3'蜂鸣器响 / '4'蜂鸣器灭
+ * @note   由 usart.c 收到字符后调用。
+ */
+void KEY_ExecuteCmd(char ch)
+{
+    switch (ch) {
+        case CMD_LED_ON:                   /* '1'：红灯亮并启动 500ms 自动换色 */
+            __disable_irq();
+            s_color_idx  = 0;
+            s_ms_count   = 0;
+            s_auto_cycle = 1;
+            LED_ShowColor(s_color_idx);    /* 立即亮红灯，不等第一个 500ms */
+            __enable_irq();
+            break;
+
+        case CMD_LED_OFF:                  /* '2'：灭灯并停止循环 */
+            __disable_irq();
+            s_auto_cycle = 0;
+            s_ms_count   = 0;
+            LED_OFF();
+            __enable_irq();
+            break;
+
+        case CMD_BEEP_ON:                  /* '3'：蜂鸣器响 */
+            s_beep_on = 1;
+            BEEP_ON();
+            break;
+
+        case CMD_BEEP_OFF:                 /* '4'：蜂鸣器灭 */
+            s_beep_on = 0;
+            BEEP_OFF();
+            break;
+
+        default:
+            break;                         /* 其他字符忽略 */
+    }
+}
+
+/* 中断入口 EXTI0_IRQHandler / EXTI15_10_IRQHandler / SysTick_Handler
+   已统一放到 stm32f10x_it.c，那里只转调本文件对应的 Handler/Task。 */
