@@ -79,6 +79,33 @@ void USART1_SendString(const char *str)
 }
 
 /**
+ * @brief  USART1 发送十进制无符号整数（不带前导零）
+ * @note   温湿度数值上报用，不依赖 printf/sprintf，不增加代码体积
+ */
+void USART1_SendNum(uint16_t num)
+{
+    char     buf[6];
+    uint8_t  i = 0;
+
+    if (num == 0U) {
+        while (!(USART1->SR & USART_SR_TXE)) {
+        }
+        USART1->DR = (uint16_t)'0';
+        return;
+    }
+
+    while (num > 0U) {
+        buf[i++] = (char)('0' + (num % 10U));   /* 先存个位，倒序输出 */
+        num /= 10U;
+    }
+    while (i > 0U) {
+        while (!(USART1->SR & USART_SR_TXE)) {
+        }
+        USART1->DR = (uint16_t)buf[--i];
+    }
+}
+
+/**
  * @brief  USART1 接收处理：收到一串字符，只回发最后一个（发 "12" -> "2"）
  * @note   由 stm32f10x_it.c 里的 USART1_IRQHandler 转调
  *         原理：RXNE 每收到一个字节只存进 s_last_ch（覆盖旧的），不马上发；

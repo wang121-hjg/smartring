@@ -27,7 +27,8 @@
 #define USART1_BAUDRATE   115200UL
 
 void USART1_Init(void);      /* 初始化 PA9/PA10 + 115200-8-N-1 + 接收中断 */
-void USART1_SendString(const char *str);  /* 发送字符串（上电提示用） */
+void USART1_SendString(const char *str);  /* 发送字符串（上电提示 / 温湿度上报用） */
+void USART1_SendNum(uint16_t num);        /* 发送十进制无符号整数（温湿度数值用） */
 void USART1_Handler(void);   /* 回显处理：收到一个字符就原样发回，供中断入口调用 */
 
 #endif /* __USART_H */
