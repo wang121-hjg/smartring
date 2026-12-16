@@ -40,12 +40,14 @@ void HardFault_Handler(void);
 void MemManage_Handler(void);
 void BusFault_Handler(void);
 void UsageFault_Handler(void);
-void SVC_Handler(void);
 void DebugMon_Handler(void);
-void PendSV_Handler(void);
-void SysTick_Handler(void);
 
-/* EXTI 按键中断服务函数在 key.c 中实现，此处不再声明 */
+void USART1_IRQHandler(void);
+void EXTI0_IRQHandler(void);       /* K1 = PA0  */
+void EXTI15_10_IRQHandler(void);   /* K2 = PC13 */
+
+/* SVC / PendSV / SysTick 由 FreeRTOS 移植层 port.c 接管（见 FreeRTOSConfig.h）。
+   EXTI 按键中断保留（V2.3 恢复）：ISR 里只清标志 + 发任务通知，不做业务。 */
 
 #ifdef __cplusplus
 }

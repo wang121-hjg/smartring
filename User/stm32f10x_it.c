@@ -1,197 +1,84 @@
 /**
-  ******************************************************************************
-  * @file    Project/STM32F10x_StdPeriph_Template/stm32f10x_it.c 
-  * @author  MCD Application Team
-  * @version V3.5.0
-  * @date    08-April-2011
-  * @brief   Main Interrupt Service Routines.
-  *          This file provides template for all exceptions handler and 
-  *          peripherals interrupt service routine.
-  ******************************************************************************
-  * @attention
-  *
-  * THE PRESENT FIRMWARE WHICH IS FOR GUIDANCE ONLY AIMS AT PROVIDING CUSTOMERS
-  * WITH CODING INFORMATION REGARDING THEIR PRODUCTS IN ORDER FOR THEM TO SAVE
-  * TIME. AS A RESULT, STMICROELECTRONICS SHALL NOT BE HELD LIABLE FOR ANY
-  * DIRECT, INDIRECT OR CONSEQUENTI
-  
-  AL DAMAGES WITH RESPECT TO ANY CLAIMS ARISING
-  * FROM THE CONTENT OF SUCH FIRMWARE AND/OR THE USE MADE BY CUSTOMERS OF THE
-  * CODING INFORMATION CONTAINED HEREIN IN CONNECTION WITH THEIR PRODUCTS.
-  *
-  * <h2><center>&copy; COPYRIGHT 2011 STMicroelectronics</center></h2>
-  ******************************************************************************
-  */
+ * @file    stm32f10x_it.c
+ * @brief   中断入口（FreeRTOS 版本）
+ *
+ * 【关键改动点：裸机 -> RTOS】
+ *   1) SysTick_Handler / PendSV_Handler / SVC_Handler 不再由本文件实现：
+ *      FreeRTOS 移植层 port.c 已实现它们（FreeRTOSConfig.h 里用宏把
+ *      xPortSysTickHandler / xPortPendSVHandler / vPortSVCHandler 改名成
+ *      向量名），这里若再定义会重复定义。
+ *   2) EXTI0_IRQHandler / EXTI15_10_IRQHandler 保留（V2.3 恢复）：
+ *      按键必须靠中断才能做到「按下即响应」，但 ISR 里只清标志 +
+ *      调 KEY_Task_NotifyFromISR() 发通知，不做消抖、不碰外设。
+ *   3) USART1_IRQHandler 保留，但只转调 UART_Task_Handler()，
+ *      真正的业务在 UART 任务里。
+ *
+ *   统一原则：所有 ISR 只做「清标志 + 投递事件/通知」，业务一律在任务里。
+ */
 
-/* Includes ------------------------------------------------------------------*/
 #include "stm32f10x_it.h"
-#include "key.h"
-#include "usart.h"
+#include "UART_task.h"
+#include "KEY_task.h"
 
-extern void TimingDelay_Decrement(void);
-
-/** @addtogroup STM32F10x_StdPeriph_Template
-  * @{
-  */
-
-/* Private typedef -----------------------------------------------------------*/
-/* Private define ------------------------------------------------------------*/
-/* Private macro -------------------------------------------------------------*/
-/* Private variables ---------------------------------------------------------*/
-/* Private function prototypes -----------------------------------------------*/
-/* Private functions ---------------------------------------------------------*/
-
-/******************************************************************************/
-/*            Cortex-M3 Processor Exceptions Handlers                         */
-/******************************************************************************/
-
-/**
-  * @brief  This function handles NMI exception.
-  * @param  None
-  * @retval None
-  */
 void NMI_Handler(void)
 {
 }
 
-/**
-  * @brief  This function handles Hard Fault exception.
-  * @param  None
-  * @retval None
-  */
 void HardFault_Handler(void)
 {
-  /* Go to infinite loop when Hard Fault exception occurs */
-  while (1)
-  {
-  }
+    for (;;) {
+    }
 }
 
-/**
-  * @brief  This function handles Memory Manage exception.
-  * @param  None
-  * @retval None
-  */
 void MemManage_Handler(void)
 {
-  /* Go to infinite loop when Memory Manage exception occurs */
-  while (1)
-  {
-  }
+    for (;;) {
+    }
 }
 
-/**
-  * @brief  This function handles Bus Fault exception.
-  * @param  None
-  * @retval None
-  */
 void BusFault_Handler(void)
 {
-  /* Go to infinite loop when Bus Fault exception occurs */
-  while (1)
-  {
-  }
+    for (;;) {
+    }
 }
 
-/**
-  * @brief  This function handles Usage Fault exception.
-  * @param  None
-  * @retval None
-  */
 void UsageFault_Handler(void)
 {
-  /* Go to infinite loop when Usage Fault exception occurs */
-  while (1)
-  {
-  }
+    for (;;) {
+    }
 }
 
-/**
-  * @brief  This function handles SVCall exception.
-  * @param  None
-  * @retval None
-  */
-void SVC_Handler(void)
-{
-}
-
-/**
-  * @brief  This function handles Debug Monitor exception.
-  * @param  None
-  * @retval None
-  */
 void DebugMon_Handler(void)
 {
 }
 
 /**
-  * @brief  This function handles PendSVC exception.
-  * @param  None
-  * @retval None
-  */
-void PendSV_Handler(void)
-{
-}
-
-/**
-  * @brief  This function handles SysTick Handler.
-  * @param  None
-  * @retval None
-  */
-/**
-  * @brief  SysTick 1ms 中断：转调 key.c 的换色节拍任务
-  *         每 1ms 进来一次，累计满 500ms 由 KEY_SysTickTask 切换颜色
-  */
-void SysTick_Handler(void)
-{
-    KEY_SysTickTask();
-}
-
-
-/******************************************************************************/
-/*                 STM32F10x Peripherals Interrupt Handlers                   */
-/*  Add here the Interrupt Handler for the used peripheral(s) (PPP), for the  */
-/*  available peripheral interrupt handler's name please refer to the startup */
-/*  file (startup_stm32f10x_xx.s).                                            */
-/******************************************************************************/
-
-/**
-  * @brief  EXTI0 中断入口（PA0 / K1）：转调 key.c 的业务处理函数
-  *         只做转发，具体逻辑在 KEY1_EXTI_Handler() 里。
-  */
-void EXTI0_IRQHandler(void)
-{
-    KEY1_EXTI_Handler();
-}
-
-/**
-  * @brief  EXTI10~15 共用中断入口（PC13 / K2）：转调 key.c 的业务处理函数
-  */
-void EXTI15_10_IRQHandler(void)
-{
-    KEY2_EXTI_Handler();
-}
-
-/**
-  * @brief  USART1 接收中断入口：转调 usart.c 的回显处理函数
-  */
+ * @brief  USART1 接收中断入口：只转调 UART 任务的事件投递函数
+ */
 void USART1_IRQHandler(void)
 {
-    USART1_Handler();
+    UART_Task_Handler();
 }
 
 /**
-  * @brief  This function handles PPP interrupt request.
-  * @param  None
-  * @retval None
-  */
-/*void PPP_IRQHandler(void)
+ * @brief  K1(PA0) 中断入口：清 EXTI0 标志 + 给 KEY 任务发通知
+ * @note   只做这两件事，消抖和命令投递都在 KEY_Task_Entry 里。
+ */
+void EXTI0_IRQHandler(void)
 {
-}*/
+    if ((EXTI->PR & KEY1_EXTI_LINE) != 0UL) {
+        EXTI->PR = KEY1_EXTI_LINE;                  /* 写 1 清中断标志 */
+        KEY_Task_NotifyFromISR(KEY1_NOTIFY_BIT);    /* 只发通知，不做业务 */
+    }
+}
 
 /**
-  * @}
-  */ 
-
-
-/******************* (C) COPYRIGHT 2011 STMicroelectronics *****END OF FILE****/
+ * @brief  K2(PC13) 中断入口：清 EXTI13 标志 + 给 KEY 任务发通知
+ */
+void EXTI15_10_IRQHandler(void)
+{
+    if ((EXTI->PR & KEY2_EXTI_LINE) != 0UL) {
+        EXTI->PR = KEY2_EXTI_LINE;
+        KEY_Task_NotifyFromISR(KEY2_NOTIFY_BIT);
+    }
+}
