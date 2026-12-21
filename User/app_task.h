@@ -25,8 +25,20 @@
 
 /* ---------------- 调度参数（与 FreeRTOSConfig.h 配套） ---------------- */
 #define APP_MAIN_TASK_PRIORITY   3     /* 主任务：建完子任务后自删 */
-#define APP_SUB_TASK_PRIORITY    2     /* 5 个业务子任务：全部同一优先级 */
+#define APP_SUB_TASK_PRIORITY    2     /* 业务子任务：全部同一优先级 */
 #define APP_MAIN_TASK_STACK      256   /* 单位：字（word），1 字 = 4 字节 */
+
+/* ---------------- 阶段开关 ----------------
+ * 1 = 仅阶段1：LCD 基础显示（英文/数字/简单字符），不上触摸
+ * 2 = 阶段1+2：加入 XPT2046 触摸 + back/abort 虚拟按键
+ * 3 = 阶段1+2+3：再把 DHT11 温湿度显示到屏幕上
+ * 4 = 全部：阶段4 分屏显示（上半数据区 / 下半控制区，带分区标题栏）
+ *
+ * 建议：先在 1 下确认屏幕点亮、字符正常，再逐档调到 3/4。
+ */
+#ifndef APP_STAGE
+#define APP_STAGE                3
+#endif
 
 /* 调度策略（FreeRTOSConfig.h 中已开启）：
  *   configUSE_PREEMPTION = 1  固定优先级 + 抢占式
@@ -51,6 +63,19 @@ typedef struct
     uint8_t temperature;
 } DHT11_Result_t;
 
+/* ---------------- MPU6050 采集/计步结果 ---------------- */
+#define MPU6050_OK              0U   /* 初始化成功、通信正常 */
+#define MPU6050_ERR_NODEV       1U   /* 没找到 MPU6050（检查 PB6/PB7 与供电） */
+#define MPU6050_ERR_COMM        2U   /* 通信失败（I2C 超时 / NACK） */
+
+typedef struct
+{
+    uint8_t  status;          /* MPU6050_OK / MPU6050_ERR_xxx */
+    uint8_t  motion;          /* 0=IDLE，1=正在晃动 */
+    uint16_t steps;           /* 累计步数（晃一下记一步，最大 9999） */
+    uint16_t energy;          /* 最近一次晃动能量，调试用 */
+} MPU6050_Result_t;
+
 /* ---------------- 串口事件（USART ISR / DHT11 任务 -> UART 任务） ---------------- */
 #define UART_EVT_RX              0U    /* ISR 收到一个字节（只缓存，不执行） */
 #define UART_EVT_DHT             1U    /* DHT11 任务送来一组采集结果 */
@@ -63,10 +88,21 @@ typedef struct
     DHT11_Result_t dht;      /* UART_EVT_DHT 时有效 */
 } UART_Event_t;
 
+/* ---------------- UI 命令（触摸按键 / 电容按键 -> UI 任务） ---------------- */
+#define UI_CMD_BACK             0U    /* 返回主界面 */
+#define UI_CMD_ABORT            1U    /* 中止：关灯 + 关蜂鸣器 */
+
+/* ---------------- MPU6050 命令（UI 任务 -> MPU6050 任务） ---------------- */
+#define MPU_CMD_RESET_STEPS     0U    /* 长按步数卡片：步数清零 */
+
 /* ---------------- 队列句柄（在 task.c 中创建） ---------------- */
 extern QueueHandle_t g_led_cmd_queue;     /* 元素：uint8_t 命令 */
 extern QueueHandle_t g_beep_cmd_queue;    /* 元素：uint8_t 命令 */
 extern QueueHandle_t g_uart_event_queue;  /* 元素：UART_Event_t */
+extern QueueHandle_t g_ui_cmd_queue;      /* 元素：uint8_t UI_CMD_xxx */
+extern QueueHandle_t g_dht_display_queue; /* 元素：DHT11_Result_t */
+extern QueueHandle_t g_mpu_display_queue; /* 元素：MPU6050_Result_t */
+extern QueueHandle_t g_mpu_cmd_queue;     /* 元素：uint8_t MPU_CMD_xxx */
 
 /* ---------------- 主任务接口 ---------------- */
 void App_CreateMainTask(void);            /* main.c 调用：创建主任务 */

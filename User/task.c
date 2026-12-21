@@ -29,10 +29,16 @@
 #include "KEY_task.h"
 #include "UART_task.h"
 #include "DHT11_task.h"
+#include "LCD_UI_task.h"
+#include "MPU6050_task.h"
 
-QueueHandle_t g_led_cmd_queue    = NULL;
-QueueHandle_t g_beep_cmd_queue   = NULL;
-QueueHandle_t g_uart_event_queue = NULL;
+QueueHandle_t g_led_cmd_queue     = NULL;
+QueueHandle_t g_beep_cmd_queue    = NULL;
+QueueHandle_t g_uart_event_queue  = NULL;
+QueueHandle_t g_ui_cmd_queue      = NULL;
+QueueHandle_t g_dht_display_queue = NULL;
+QueueHandle_t g_mpu_display_queue = NULL;
+QueueHandle_t g_mpu_cmd_queue     = NULL;
 
 /**
  * @brief  主任务：建队列 -> 建 5 个子任务 -> 自删
@@ -45,13 +51,21 @@ static void Start_Task(void *pvParameters)
     (void)pvParameters;
 
     /* ---------- ① 先建队列：子任务一创建就可能收发消息 ---------- */
-    g_led_cmd_queue    = xQueueCreate(4, sizeof(uint8_t));
-    g_beep_cmd_queue   = xQueueCreate(4, sizeof(uint8_t));
-    g_uart_event_queue = xQueueCreate(8, sizeof(UART_Event_t));
+    g_led_cmd_queue     = xQueueCreate(4, sizeof(uint8_t));
+    g_beep_cmd_queue    = xQueueCreate(4, sizeof(uint8_t));
+    g_uart_event_queue  = xQueueCreate(8, sizeof(UART_Event_t));
+    g_ui_cmd_queue      = xQueueCreate(4, sizeof(uint8_t));
+    g_dht_display_queue = xQueueCreate(4, sizeof(DHT11_Result_t));
+    g_mpu_display_queue = xQueueCreate(4, sizeof(MPU6050_Result_t));
+    g_mpu_cmd_queue     = xQueueCreate(2, sizeof(uint8_t));
 
     configASSERT(g_led_cmd_queue != NULL);
     configASSERT(g_beep_cmd_queue != NULL);
     configASSERT(g_uart_event_queue != NULL);
+    configASSERT(g_ui_cmd_queue != NULL);
+    configASSERT(g_dht_display_queue != NULL);
+    configASSERT(g_mpu_display_queue != NULL);
+    configASSERT(g_mpu_cmd_queue != NULL);
 
     /* ---------- ② 把事件队列交给串口驱动（ISR 用它投递收到的字节） ---------- */
     UART_Task_BindQueue(g_uart_event_queue);
@@ -64,6 +78,12 @@ static void Start_Task(void *pvParameters)
     (void)xTaskCreate(KEY_Task_Entry,   "KEY",   192, NULL, APP_SUB_TASK_PRIORITY, &key_handle);
     (void)xTaskCreate(UART_Task_Entry,  "UART",  256, NULL, APP_SUB_TASK_PRIORITY, NULL);
     (void)xTaskCreate(DHT11_Task_Entry, "DHT11", 256, NULL, APP_SUB_TASK_PRIORITY, NULL);
+    (void)xTaskCreate(MPU6050_Task_Entry, "MPU6050", 256, NULL, APP_SUB_TASK_PRIORITY, NULL);
+
+#if (APP_STAGE >= 2)
+    /* 阶段2+：LCD UI 任务（触摸按键 / DHT11 上屏 / 分屏） */
+    (void)xTaskCreate(LCD_UI_Task_Entry, "LCDUI", 256, NULL, APP_SUB_TASK_PRIORITY, NULL);
+#endif
 
     /* ---------- ④ 把 KEY 任务句柄交给按键驱动 ----------
      *   必须在这里绑定：此时 KEY 任务已存在，EXTI 中断随时可能触发。 */

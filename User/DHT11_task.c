@@ -24,6 +24,21 @@
 #include "task.h"
 #include "queue.h"
 
+/**
+ * @brief  把采集结果同时投递给 LCD UI 任务（阶段3）
+ * @note   串口上报仍走原来的 g_uart_event_queue，两条链路互不干扰
+ */
+static void DHT11_ReportToDisplay(const DHT11_Result_t *result)
+{
+#if (APP_STAGE >= 3)
+    if (g_dht_display_queue != NULL) {
+        (void)xQueueSend(g_dht_display_queue, result, 0U);
+    }
+#else
+    (void)result;
+#endif
+}
+
 /* ---------------- 时基：FreeRTOS 的 SysTick ----------------
  * FreeRTOS 把 SysTick 配成 10ms 一个节拍（configTICK_RATE_HZ = 100），
  * VAL 是 24 位向下计数器，计到 0 后重载为 LOAD。
@@ -300,11 +315,12 @@ void DHT11_Task_Entry(void *pvParameters)
 
         result.status = DHT11_Task_Read(&result.humidity, &result.temperature);
 
-        /* 结果作为事件交给 UART 任务统一发送 */
+        /* 结果作为事件交给 UART 任务统一发送，同时上屏 */
         ev.type = UART_EVT_DHT;
         ev.ch   = 0;
         ev.dht  = result;
         (void)xQueueSend(g_uart_event_queue, &ev, 0);
+        DHT11_ReportToDisplay(&result);
 
         /* 读取失败（超时 / 校验错）时快速重试一次，不必再等满 1 秒 */
         if (result.status != DHT11_OK) {
@@ -315,6 +331,7 @@ void DHT11_Task_Entry(void *pvParameters)
             ev.ch   = 0;
             ev.dht  = result;
             (void)xQueueSend(g_uart_event_queue, &ev, 0);
+            DHT11_ReportToDisplay(&result);
         }
     }
 }
